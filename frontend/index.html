@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Analytics API Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #0f1117; color: #e6e6e6; }
+  header { padding: 1.25rem 1.5rem; border-bottom: 1px solid #262a35; display: flex; justify-content: space-between; align-items: center; }
+  h1 { font-size: 1.1rem; margin: 0; font-weight: 600; }
+  main { padding: 1.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1.25rem; }
+  .card { background: #171a21; border: 1px solid #262a35; border-radius: 10px; padding: 1rem 1.25rem; }
+  .card h2 { font-size: 0.95rem; margin: 0 0 0.75rem; color: #9aa4b2; font-weight: 500; }
+  canvas { max-height: 260px; }
+  .login-box { max-width: 320px; margin: 10vh auto; padding: 2rem; background: #171a21; border: 1px solid #262a35; border-radius: 10px; }
+  input { width: 100%; box-sizing: border-box; padding: 0.5rem; margin: 0.4rem 0; border-radius: 6px; border: 1px solid #333; background: #0f1117; color: #e6e6e6; }
+  button { width: 100%; padding: 0.55rem; border-radius: 6px; border: none; background: #4f8cff; color: white; cursor: pointer; font-weight: 600; margin-top: 0.5rem; }
+  button:hover { background: #3f78e0; }
+  .error { color: #ff6b6b; font-size: 0.85rem; min-height: 1.2em; }
+  .ask-row { display: flex; gap: 0.5rem; }
+  .ask-row input { flex: 1; }
+  .ask-row button { width: auto; padding: 0.5rem 1rem; margin-top: 0; }
+  pre { white-space: pre-wrap; font-size: 0.8rem; background: #0f1117; padding: 0.75rem; border-radius: 6px; max-height: 240px; overflow: auto; }
+  .logout { background: transparent; border: 1px solid #333; width: auto; padding: 0.3rem 0.8rem; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const { useState, useEffect, useMemo, useCallback, useRef, createElement: h } = React;
+const API_BASE = window.location.origin;
+
+function useAuth() {
+  const [token, setToken] = useState(() => localStorage.getItem("token"));
+  const login = async (username, password) => {
+    const resp = await fetch(`${API_BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!resp.ok) throw new Error("Invalid username or password");
+    const data = await resp.json();
+    localStorage.setItem("token", data.access_token);
+    setToken(data.access_token);
+  };
+  const logout = () => {
+    localStorage.removeItem("token");
+    setToken(null);
+  };
+  return { token, login, logout };
+}
+
+function LoginBox({ onLogin }) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    try {
+      await onLogin(username, password);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return h("div", { className: "login-box" },
+    h("h1", { style: { marginBottom: "1rem" } }, "Sign in"),
+    h("form", { onSubmit: submit },
+      h("input", { value: username, onChange: (e) => setUsername(e.target.value), placeholder: "Username" }),
+      h("input", { type: "password", value: password, onChange: (e) => setPassword(e.target.value), placeholder: "Password" }),
+      h("button", { type: "submit" }, "Log in")
+    ),
+    h("div", { className: "error" }, error),
+    h("p", { style: { fontSize: "0.75rem", color: "#6b7280" } }, "Demo credentials: admin / admin123")
+  );
+}
+
+function BarChart({ id, labels, data, label }) {
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    const chart = new Chart(canvasRef.current, {
+      type: "bar",
+      data: { labels, datasets: [{ label, data, backgroundColor: "#4f8cff" }] },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: "#9aa4b2" }, grid: { color: "#262a35" } },
+          y: { ticks: { color: "#9aa4b2" }, grid: { color: "#262a35" } },
+        },
+      },
+    });
+    return () => chart.destroy();
+  }, [JSON.stringify(labels), JSON.stringify(data)]);
+  return h("canvas", { ref: canvasRef, id });
+}
+
+function Dashboard({ token, onLogout }) {
+  const [revenue, setRevenue] = useState([]);
+  const [topProducts, setTopProducts] = useState([]);
+  const [mrr, setMrr] = useState([]);
+  const [churn, setChurn] = useState([]);
+  const [question, setQuestion] = useState("");
+  const [askResult, setAskResult] = useState(null);
+  const [askError, setAskError] = useState("");
+
+  const authedFetch = useCallback(
+    (path, opts = {}) =>
+      fetch(`${API_BASE}${path}`, {
+        ...opts,
+        headers: { ...(opts.headers || {}), Authorization: `Bearer ${token}` },
+      }),
+    [token]
+  );
+
+  useEffect(() => {
+    authedFetch("/revenue/by-category").then((r) => r.json()).then(setRevenue);
+    authedFetch("/revenue/top-products?limit=8").then((r) => r.json()).then(setTopProducts);
+    authedFetch("/mrr").then((r) => r.json()).then(setMrr);
+    authedFetch("/churn").then((r) => r.json()).then(setChurn);
+  }, [authedFetch]);
+
+  const mrrByMonth = useMemo(() => {
+    const totals = {};
+    for (const row of mrr) totals[row.month] = (totals[row.month] || 0) + row.mrr;
+    return { labels: Object.keys(totals), data: Object.values(totals) };
+  }, [mrr]);
+
+  const churnByMonth = useMemo(() => {
+    const totals = {};
+    for (const row of churn) totals[row.month] = (totals[row.month] || 0) + row.cancellations;
+    return { labels: Object.keys(totals), data: Object.values(totals) };
+  }, [churn]);
+
+  const askQuestion = async (e) => {
+    e.preventDefault();
+    setAskError("");
+    setAskResult(null);
+    try {
+      const resp = await authedFetch("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Request failed");
+      setAskResult(data);
+    } catch (err) {
+      setAskError(err.message);
+    }
+  };
+
+  return h("div", null,
+    h("header", null,
+      h("h1", null, "Analytics API Dashboard"),
+      h("button", { className: "logout", onClick: onLogout }, "Log out")
+    ),
+    h("main", null,
+      h("div", { className: "card" },
+        h("h2", null, "Revenue by category"),
+        h(BarChart, { id: "rev-cat", label: "Revenue", labels: revenue.map((r) => r.category), data: revenue.map((r) => r.revenue) })
+      ),
+      h("div", { className: "card" },
+        h("h2", null, "Top products"),
+        h(BarChart, { id: "top-prod", label: "Revenue", labels: topProducts.map((r) => r.product_name), data: topProducts.map((r) => r.revenue) })
+      ),
+      h("div", { className: "card" },
+        h("h2", null, "MRR by month"),
+        h(BarChart, { id: "mrr", label: "MRR", labels: mrrByMonth.labels, data: mrrByMonth.data })
+      ),
+      h("div", { className: "card" },
+        h("h2", null, "Cancellations by month"),
+        h(BarChart, { id: "churn", label: "Cancellations", labels: churnByMonth.labels, data: churnByMonth.data })
+      ),
+      h("div", { className: "card", style: { gridColumn: "1 / -1" } },
+        h("h2", null, "Ask the warehouse (natural language, requires ANTHROPIC_API_KEY on the server)"),
+        h("form", { className: "ask-row", onSubmit: askQuestion },
+          h("input", { value: question, onChange: (e) => setQuestion(e.target.value), placeholder: "e.g. total revenue by region" }),
+          h("button", { type: "submit" }, "Ask")
+        ),
+        h("div", { className: "error" }, askError),
+        askResult ? h("pre", null, "SQL: " + askResult.sql + "\n\n" + JSON.stringify(askResult.rows, null, 2)) : null
+      )
+    )
+  );
+}
+
+function App() {
+  const { token, login, logout } = useAuth();
+  return token ? h(Dashboard, { token, onLogout: logout }) : h(LoginBox, { onLogin: login });
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+</body>
+</html>
